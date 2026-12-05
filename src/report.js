@@ -10,7 +10,7 @@ export function toMarkdown(r) {
   L.push(`> ${md(r.summary)}`, "");
   if (r.story.length) {
     L.push("## What happened", "");
-    for (const s of r.story) L.push(`- **${s.time.slice(0, 19).replace("T", " ")}** · ${md(s.host)}: the attacker ${md(s.text)}`);
+    for (const s of r.story) L.push(`- **${s.time.slice(0, 19).replace("T", " ")}** · ${md(s.host)}: ${md(s.text)}`);
     L.push("");
   }
   if (r.alerts.length) {
@@ -19,6 +19,15 @@ export function toMarkdown(r) {
       L.push(`### ${ICON[a.severity]} ${a.severity.toUpperCase()}: ${md(a.title)}`, "");
       L.push(`${md(a.time)} · host ${md(a.host)}${a.user ? ` · user ${md(a.user)}` : ""}${a.ip ? ` · source ${md(a.ip)}` : ""}${a.count > 1 ? ` · ${a.count} occurrences` : ""}`, "");
       if (a.techniques.length) L.push(`ATT&CK: ${a.techniques.map((t) => `[${t.id} ${t.name}](${t.url})`).join(", ")}`, "");
+      const evidence = a.evidence ?? [];
+      if (evidence.length) {
+        const anchors = evidence.length > 2 ? [evidence[0], evidence.at(-1)] : evidence;
+        L.push(`Evidence anchors (${evidence.length} linked events)`, "");
+        for (const e of anchors) {
+          L.push(`- ${md(e.time)} · ${md(e.host)} · ${md(e.channel)} event ${e.eventId}${e.recordId ? ` · record #${e.recordId}` : ""}${e.file ? ` · ${md(e.file)}` : ""}`);
+        }
+        L.push("");
+      }
       if (a.detail) L.push("```", String(a.detail).replace(/```/g, "'''"), "```", "");
       if (a.decoded) L.push("Decoded command:", "```", a.decoded.replace(/```/g, "'''"), "```", "");
     }
@@ -49,10 +58,10 @@ const csvCell = (v) => {
 };
 
 export function toTimelineCsv(r, { notableOnly = false } = {}) {
-  const rows = [["time", "host", "event_id", "channel", "category", "title", "detail", "user", "ip", "notable"]];
+  const rows = [["time", "host", "event_id", "channel", "category", "title", "detail", "user", "ip", "notable", "record_id", "source_file"]];
   for (const t of r.timeline) {
     if (notableOnly && !t.notable) continue;
-    rows.push([t.time, t.host, t.id, t.channel, t.category, t.title, t.detail, t.actor, t.ip, t.notable ? "yes" : ""]);
+    rows.push([t.time, t.host, t.id, t.channel, t.category, t.title, t.detail, t.actor, t.ip, t.notable ? "yes" : "", t.recordId, t.file]);
   }
   return rows.map((x) => x.map(csvCell).join(",")).join("\n") + "\n";
 }

@@ -15,7 +15,12 @@ const args = process.argv.slice(2);
 const flags = new Set(args.filter((a) => a.startsWith("--")));
 const fi = args.indexOf("--fail-above");
 const failAbove = fi !== -1 ? Number(args[fi + 1]) : null;
-const files = args.filter((a, i) => !a.startsWith("--") && args[i - 1] !== "--fail-above");
+const pi = args.indexOf("--auth-policy");
+const authPolicy = pi === -1 ? undefined : JSON.parse(await readFile(args[pi + 1], "utf8"));
+if (pi !== -1 && (!authPolicy || typeof authPolicy !== "object" || Array.isArray(authPolicy))) {
+  throw new Error("Auth policy must be a JSON object");
+}
+const files = args.filter((a, i) => !a.startsWith("--") && !["--fail-above", "--auth-policy"].includes(args[i - 1]));
 
 if (flags.has("--version")) {
   console.log(`wintrace ${VERSION}`);
@@ -28,6 +33,7 @@ Usage: node cli.js <log> [more logs…] [options]
   Logs: .evtx files, Windows event XML (Event Viewer "Save as XML", wevtutil /f:xml) or JSON (Winlogbeat/ECS, NDJSON).
   Several files are merged into one timeline (e.g. Security + System + Sysmon from the same host).
 
+  --auth-policy FILE  JSON overrides for authentication correlation thresholds
   --separate        analyse each file on its own instead of merging
   --json            alerts as JSON
   --md              Markdown incident report
@@ -54,7 +60,7 @@ for (const group of groups) {
   const loaded = await Promise.all(group.map(load));
   const events = loaded.flatMap((x) => x.events).sort((a, b) => a.ts - b.ts);
   events.forEach((e, i) => (e.idx = i));
-  const r = analyzeEvents(events, { filename: group.map((f) => basename(f)).join(" + "), format: [...new Set(loaded.map((x) => x.format))].join("+"), meta: loaded[0].meta });
+  const r = analyzeEvents(events, { filename: group.map((f) => basename(f)).join(" + "), format: [...new Set(loaded.map((x) => x.format))].join("+"), authPolicy, meta: { errors: loaded.flatMap((x) => x.meta.errors), chunks: loaded.reduce((n, x) => n + (x.meta.chunks || 0), 0) } });
   worst = Math.max(worst, r.score);
   if (flags.has("--json")) console.log(toAlertsJson(r));
   else if (flags.has("--md")) console.log(toMarkdown(r));

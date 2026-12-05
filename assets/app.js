@@ -161,7 +161,7 @@ function verdictCard(r) {
     h("div", { class: "gauge" }, svg, h("div", { class: "num" }, h("b", { text: r.score }), h("span", { text: "RISK / 100" }))),
     h("div", null,
       h("div", { class: "v-label", text: r.verdict.label }),
-      h("h2", { class: "v-title", text: hosts.length ? `Attack activity on ${hosts.slice(0, 3).join(", ")}` : r.alerts.length ? "Suspicious activity found" : "No attack patterns found" }),
+      h("h2", { class: "v-title", text: hosts.length ? `Findings on ${hosts.slice(0, 3).join(", ")}` : r.alerts.length ? "Review findings" : "No matching detection rules" }),
       h("p", { class: "v-sum", text: r.summary }),
       h("div", { class: "facts" },
         h("span", null, h("b", { text: r.stats.events.toLocaleString() }), " events"),
@@ -200,7 +200,7 @@ function activityChart(r) {
 
 function tabs(r) {
   const T = [
-    ["story", "Attack story", r.story.length, r.counts.critical > 0],
+    ["story", "Investigation", r.story.length, r.counts.critical > 0],
     ["detections", "Detections", r.alerts.length, r.counts.critical + r.counts.high > 0],
     ["timeline", "Timeline", r.stats.events],
     ["entities", "Accounts, hosts & IPs", r.entities.users.length + r.entities.hosts.length + r.entities.ips.length],
@@ -212,11 +212,11 @@ function tabs(r) {
 
 // ------------------------------------------------------------------ tabs
 function story(p, r) {
-  const main = h("div", { class: "card" }, h("h3", null, "What the attacker did", h("span", { class: "muted", text: "in order, from the logs" })));
+  const main = h("div", { class: "card" }, h("h3", null, "Investigation timeline", h("span", { class: "muted", text: "in order, from the logs" })));
   if (!r.story.length) main.append(h("div", { class: "empty", text: "Nothing in these logs matches an attack pattern. That's the expected result for a normal day." }));
   else main.append(h("ol", { class: "story" }, r.story.map((s) => h("li", { class: `st ${s.severity}` },
     h("div", { class: "st-meta" }, h("time", { text: fmtTime(s.time) }), h("span", { class: "tag", text: s.host.split(".")[0] }), h("span", { class: "tactic", text: s.tactic }), h("span", { class: `sev sev-${s.severity}`, text: s.severity }), s.ip ? h("span", { class: "tag mono", text: s.ip }) : null),
-    h("p", { class: "st-text" }, h("b", { text: "The attacker " }), s.text, "."),
+    h("p", { class: "st-text" }, h("b", { text: "Signal · " }), s.text, "."),
   ))));
   const side = h("div", null,
     h("div", { class: "card" }, h("h3", null, "What to do now"), h("ul", { class: "list" }, r.recommendations.map((x) => h("li", null, h("span", { class: "do", text: "→" }), h("span", { text: x }))))),
@@ -227,9 +227,11 @@ function story(p, r) {
 }
 
 function evidenceTable(r, idxs) {
-  const rows = idxs.slice(0, 25).map((i) => r.timeline[i]);
-  return h("table", { class: "evlist" }, h("tbody", null, rows.map((t) => h("tr", null, h("td", { text: fmtTime(t.time) }), h("td", null, h("span", { class: "eid", text: t.id })), h("td", null, h("div", { text: t.title }), t.detail ? h("div", { class: "muted mono", text: t.detail.slice(0, 220) }) : null)))),
-    idxs.length > 25 ? h("tfoot", null, h("tr", null, h("td", { colspan: 3, class: "muted", text: `…and ${idxs.length - 25} more (see the Timeline tab)` }))) : null);
+  const displayed = idxs.length > 4 ? [...idxs.slice(0, 3), idxs.at(-1)] : idxs;
+  const rows = displayed.map((i) => r.timeline[i]);
+  return h("table", { class: "evlist" }, h("tbody", null, rows.map((t) => h("tr", null, h("td", { text: fmtTime(t.time) }), h("td", null, h("span", { class: "eid", text: t.id })), h("td", null, h("div", { text: t.title }),
+      h("div", { class: "muted", text: [t.host, t.channel, t.recordId && `record #${t.recordId}`, t.file].filter(Boolean).join(" · ") }), t.detail ? h("div", { class: "muted mono", text: t.detail.slice(0, 220) }) : null)))),
+    idxs.length > 4 ? h("tfoot", null, h("tr", null, h("td", { colspan: 3, class: "muted", text: `Showing first three and last record · ${idxs.length} linked events · full evidence in alert JSON` }))) : null);
 }
 
 function detections(p, r) {
@@ -239,7 +241,7 @@ function detections(p, r) {
   sorted.forEach((a, i) => card.append(h("details", { class: `det ${a.severity}`, open: i < 2 },
     h("summary", null, h("span", { class: `sev sev-${a.severity}`, text: a.severity }), h("span", { class: "t", text: a.title }), a.count > 1 ? h("span", { class: "tag", text: `×${a.count}` }) : null, h("span", { class: "meta", text: `${fmtTime(a.time)} · ${a.host.split(".")[0]}` })),
     h("div", { class: "body" },
-      h("p", null, "The attacker ", a.story, "."),
+      h("p", null, "Signal · ", a.story, "."),
       a.detail ? h("pre", { class: "pre", text: a.detail }) : null,
       a.decoded ? [h("p", { class: "decoded-label", text: "DECODED BY WINTRACE" }), h("pre", { class: "pre decoded", text: a.decoded })] : null,
       a.techniques.length ? h("div", { class: "chips" }, a.techniques.map((t) => ext(t.url, `${t.id} · ${t.name}`, "att"))) : null,

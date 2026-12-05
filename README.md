@@ -2,11 +2,11 @@
 
 # 🪟 WinTrace
 
-**Find the attack in your Windows logs.**
+**Windows event log triage for SOC analysts**
 
-Drop Windows event logs (`.evtx` straight from a machine, or XML / JSON exports) and WinTrace rebuilds what the attacker did, step by step: brute force, Kerberoasting, pass-the-hash, Mimikatz, DCSync, persistence and log wiping. Every step is mapped to **MITRE ATT&CK** and explained in plain English.
+Analyze EVTX, XML, and JSON locally in a browser or with a dependency-free Node CLI. Turn Windows events into an investigation timeline, review the records behind each finding, and export evidence for a case handoff.
 
-### [▶ Try the live demo](https://vicuvi1.github.io/wintrace/) · [RDP brute force → ransomware prep](https://vicuvi1.github.io/wintrace/#sample=01) · [Mimikatz & LSASS dump](https://vicuvi1.github.io/wintrace/#sample=03&tab=detections)
+[Try the browser demo](https://vicuvi1.github.io/wintrace/) · [Walk through a password spray](docs/password-spray-case-study.md) · [Run the tests](#tests)
 
 ![CI](https://github.com/vicuvi1/wintrace/actions/workflows/ci.yml/badge.svg)
 ![CodeQL](https://github.com/vicuvi1/wintrace/actions/workflows/codeql.yml/badge.svg)
@@ -14,17 +14,21 @@ Drop Windows event logs (`.evtx` straight from a machine, or XML / JSON exports)
 ![Privacy](https://img.shields.io/badge/logs-never%20leave%20your%20browser-34d399)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-![WinTrace demo: an RDP brute force rebuilt as an attack story, then the detections and the ATT&CK matrix](docs/demo.gif)
+![WinTrace investigation timeline for the password-spray scenario](docs/auth-investigation.png)
 
 </div>
 
+## Interview walkthrough
+
+Start with the [password spray case study](docs/password-spray-case-study.md). It follows 24 failures across 12 accounts to a later network logon, shows the two Windows Security record IDs behind the link, and explains what to verify before escalating. The case uses a labeled synthetic fixture and includes screenshots, commands, and regression results.
+
 ## Why it's interesting
 
-- **I wrote the EVTX parser myself.** `.evtx` is a binary format: 64 KB chunks of "Binary XML" with shared templates, inline name tables and typed substitution values (SIDs, GUIDs, FILETIMEs, hex, nested XML). WinTrace decodes it in plain JavaScript and is tested **record for record** against the [python-evtx](https://github.com/williballenthin/python-evtx) reference files: 1,601 / 2,261 records, 0 errors, identical first record.
+- **I wrote the EVTX parser myself.** `.evtx` is a binary format: 64 KB chunks of "Binary XML" with shared templates, inline name tables and typed substitution values (SIDs, GUIDs, FILETIMEs, hex, nested XML). WinTrace decodes it in plain JavaScript and is checked for record counts and first-record parity against the [python-evtx](https://github.com/williballenthin/python-evtx) reference files: 1,601 / 2,261 records, 0 errors, identical first record.
 - **It tells a story, not just a list of alerts.** Detections are ordered and phrased as *"The attacker guessed passwords… got in… created a backdoor admin… deleted shadow copies… cleared the Security log."*
-- **Correlation, not just matching.** Brute force *followed by* a success from the same IP, password spraying across accounts, Kerberoasting bursts, "account created *then* made admin", discovery bursts.
+- **Correlation, not just matching.** A failed-logon burst followed by a matching 4624 on the same host, source IP, account and logon type, password spraying across accounts, Kerberoasting bursts, "account created *then* made admin", discovery bursts.
 - **It decodes what attackers hide.** Base64 `-EncodedCommand` PowerShell is decoded and re-checked: an encoded download cradle escalates to critical.
-- **Private and dependency-free.** Everything runs in the browser tab; the same engine powers a CLI. 17 tests, CI on Node 20/22/24, CodeQL.
+- **Private and dependency-free.** Everything runs in the browser tab; the same engine powers a CLI. 21 tests, CI on Node 20/22/24, CodeQL.
 
 ## What it detects
 
@@ -48,7 +52,7 @@ Sources: Security, System, Sysmon, PowerShell Operational, Windows Defender, RDP
 | ![Attack story](docs/story.png) **Attack story**: an RDP brute force that ends in ransomware preparation | ![Detections](docs/detections.png) **Detections**, with the encoded PowerShell decoded |
 | ![MITRE](docs/mitre.png) **ATT&CK matrix**, coloured by worst severity | ![Timeline](docs/timeline.png) **Timeline**: search, filter, expand any event's raw fields |
 | ![Entities](docs/entities.png) **Accounts, hosts and IPs**: who failed, who got in | ![Kerberoasting](docs/kerberoast.png) **Kerberoasting and AS-REP roasting** on a domain controller |
-| ![Clean](docs/clean.png) **A normal workday** stays at 0/100: no false alarms | ![Light](docs/light.png) **Light theme** |
+| ![Clean](docs/clean.png) **Synthetic normal-workday control** stays at 0/100 | ![Light](docs/light.png) **Light theme** |
 
 ## Use it
 
@@ -66,18 +70,22 @@ node cli.js Security.evtx --navigator > layer.json        # MITRE ATT&CK Navigat
 node cli.js Security.evtx --fail-above 49                 # exit code 2 when an attack is found
 ```
 
-```
-01-rdp-bruteforce-ransomware-prep.xml  60 events · xml · 1 host(s)
-   ACTIVE COMPROMISE   risk 99/100
+### Tune authentication detections
 
-  08:14:02  ● FS01: guessed passwords for administrator from 203.0.113.45: 46 failed logons
-  08:19:22  ● FS01: got in: logged on successfully as FS01\Administrator from the same address 203.0.113.45
-  08:19:37  ● FS01: looked around the network and domain (whoami, net group/user /domain, nltest, ipconfig /all)
-  08:21:13  ● FS01: created "support_svc" and made it an administrator: a backdoor account to come back later
-  08:21:49  ● FS01: turned off or blinded Microsoft Defender
-  08:22:09  ● FS01: deleted shadow copies so files can't be restored (typical right before ransomware)
-  08:22:39  ● FS01: cleared the Security event log to hide their tracks
+Save a JSON policy file and pass it to `node cli.js Security.evtx --auth-policy policy.json`. The browser uses the same built-in defaults. An override file can include just the settings you want to change.
+
+```json
+{
+  "guessAttempts": 10,
+  "guessMinutes": 10,
+  "sprayAttempts": 10,
+  "sprayAccounts": 5,
+  "sprayMinutes": 30,
+  "followUpMinutes": 60
+}
 ```
+
+A successful logon after a burst is a lead for investigation. Validate it with gateway, identity or endpoint telemetry before attributing the session. The risk score is a triage heuristic across the imported logs.
 
 Export a live machine's logs as XML if you prefer: `wevtutil qe Security /f:xml /c:5000 > security.xml`.
 
@@ -85,14 +93,14 @@ Export a live machine's logs as XML if you prefer: `wevtutil qe Security /f:xml 
 
 [`samples/`](samples) contains seven synthetic incidents generated by [`tools/make_samples.py`](tools/make_samples.py). They follow the real Windows and Sysmon event schemas; the domain is `corp.example`, attacker addresses are RFC 5737 documentation IPs, and no real malware is involved.
 
-| Sample | Story | Verdict |
+| Sample | Story | Risk score |
 |---|---|---|
 | `01-rdp-bruteforce-ransomware-prep` | RDP brute force from the internet → success → recon → backdoor admin → Defender off → shadow copies deleted → log cleared | 🟥 99 |
 | `02-kerberoasting-asrep-roasting` | Rubeus requests RC4 tickets for 5 service accounts + AS-REP roasting | 🟧 66 |
 | `03-phishing-macro-mimikatz-lsass` | Word macro → encoded PowerShell → AMSI bypass → Mimikatz → LSASS MiniDump → Run key | 🟥 99 |
 | `04-pass-the-hash-psexec-lateral` | runas /netonly pass-the-hash → NTLM logon → PSEXESVC over ADMIN$ → scheduled task | 🟥 93 |
 | `05-dcsync-ntds-theft` | DCSync replication by a user account, NTDS.dit and SYSTEM hive copied | 🟥 85 |
-| `06-password-spraying-internet` | 12 accounts sprayed from one IP, one password works | 🟥 80 |
+| `06-password-spraying-internet` | 12 accounts sprayed from one IP, one password works | 🟧 51 |
 | `07-normal-workday-clean` | Logons, Office, Chrome, Teams: the control sample | 🟩 0 |
 
 Real logs work too: on python-evtx's `security.evtx` WinTrace spots an account that was created and immediately added to Administrators; on `system.evtx` it finds PsExec and the BCWipe wiping tool being installed as services.
@@ -119,6 +127,7 @@ src/
 ├── rules.js      30+ detections: command-line rules, single-event rules, time-window correlations
 ├── analyze.js    scoring, verdict, attack story, entities (SIDs resolved to names), histogram
 ├── mitre.js      ATT&CK techniques and tactics
+├── auth.js      scoped, configurable authentication correlation
 └── report.js     Markdown report, CSV timeline (formula-injection safe), JSON, ATT&CK Navigator layer
 ```
 
@@ -137,7 +146,7 @@ Event logs are attacker-controlled (an attacker can write anything into a comman
 node --test
 ```
 
-17 tests: EVTX header and chunk values, record counts and the first record compared with python-evtx, SID/hex decoding, a malformed real-world file, every attack sample, the clean control, real-log detections, JSON input flavours, IP classification and all exports.
+21 tests cover authentication correlation and negative controls, EVTX header and chunk values, record counts and the first record compared with python-evtx, SID/hex decoding, a malformed real-world file, every attack sample, the clean control, real-log detections, JSON input flavours, IP classification and all exports.
 
 ## Roadmap
 

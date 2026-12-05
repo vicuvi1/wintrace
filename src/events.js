@@ -122,8 +122,8 @@ function fromJson(o) {
   // Flat: { EventID, TimeCreated, Computer, ...fields }
   const id = o.EventID ?? o.EventId ?? o.event_id ?? o.eventId;
   if (id !== undefined) {
-    const { EventID, EventId, event_id, eventId, TimeCreated, timestamp, Timestamp, Computer, computer, Channel, channel, Provider, provider, ...rest } = o;
-    return mk({ id, time: TimeCreated ?? timestamp ?? Timestamp, computer: Computer ?? computer, channel: Channel ?? channel, provider: Provider ?? provider, data: flatten(rest.EventData || rest), source: "json" });
+    const { EventID, EventId, event_id, eventId, TimeCreated, timestamp, Timestamp, Computer, computer, Channel, channel, Provider, provider, EventRecordID, RecordId, recordId, ...rest } = o;
+    return mk({ id, time: TimeCreated ?? timestamp ?? Timestamp, computer: Computer ?? computer, channel: Channel ?? channel, provider: Provider ?? provider, recordId: EventRecordID ?? RecordId ?? recordId, data: flatten(rest.EventData || rest), source: "json" });
   }
   return null;
 }
@@ -179,6 +179,9 @@ export function loadEvents(input, name = "") {
     }
   }
   events.sort((a, b) => a.ts - b.ts || a.recordId - b.recordId);
-  events.forEach((e, i) => (e.idx = i));
+  events.forEach((e, i) => {
+    e.idx = i;
+    e.filename = name;
+  });
   return { events, format, meta };
 }

@@ -9,10 +9,10 @@ const WEIGHT = { info: 0, low: 7, medium: 16, high: 30, critical: 50 };
 export const SEVERITIES = ["critical", "high", "medium", "low", "info"];
 
 export const VERDICTS = [
-  { key: "compromise", min: 80, label: "Active compromise", short: "An attacker got in and acted on this system." },
-  { key: "attack", min: 50, label: "Attack detected", short: "These logs show a clear attack in progress." },
+  { key: "compromise", min: 80, label: "Urgent investigation", short: "High-priority indicators warrant immediate validation." },
+  { key: "attack", min: 50, label: "Elevated risk", short: "Review the correlated indicators and corroborate with other telemetry." },
   { key: "suspicious", min: 20, label: "Suspicious activity", short: "Some activity here needs a closer look." },
-  { key: "clean", min: 0, label: "No attack found", short: "Nothing in these logs matches a known attack pattern." },
+  { key: "clean", min: 0, label: "No matching detections", short: "Nothing in these logs matches a known attack pattern." },
 ];
 
 function score(alerts) {
@@ -105,15 +105,15 @@ function summarize(alerts, verdict, hosts) {
 function recommendations(alerts, verdict) {
   const has = (...rules) => alerts.some((a) => rules.includes(a.rule));
   const out = [];
-  if (verdict.key === "clean") return ["No action needed. Keep Sysmon and PowerShell script-block logging enabled so future attacks leave evidence."];
+  if (verdict.key === "clean") return ["Verify that the imported hosts, channels and time range cover the activity you are investigating."];
   if (has("lsass_access", "mimikatz", "lsass_minidump", "procdump_lsass", "dcsync", "ntds", "sam_hive")) out.push("Treat every password used on the affected machines as stolen: reset them, starting with admin and service accounts. After DCSync or an NTDS copy, reset the krbtgt password twice.");
-  if (has("bruteforce_success", "brute_force", "password_spray", "rdp_external")) out.push("Take Remote Desktop off the internet (VPN or RD Gateway with MFA), block the attacking IPs and turn on account lockout.");
+  if (has("bruteforce_success", "brute_force", "password_spray", "rdp_external")) out.push("Corroborate the account, source address and logon session with identity, gateway or endpoint telemetry. Check for a shared VPN or NAT address before blocking it.");
   if (has("backdoor_admin", "user_created", "priv_group_add", "net_admin_add")) out.push("Disable the newly created or newly privileged accounts and review the membership of admin groups.");
   if (has("kerberoast", "asrep_roast")) out.push("Give service accounts long random passwords (or gMSA), enforce AES-only Kerberos and enable pre-authentication on every account.");
   if (has("service_installed", "psexec_service", "task_created", "run_key", "startup_folder", "schtasks_create")) out.push("Remove the persistence: the listed services, scheduled tasks and Run keys.");
   if (has("shadow_delete")) out.push("Ransomware precursor: isolate the hosts now and confirm that offline backups are intact.");
   if (has("log_cleared", "wevtutil_clear", "audit_policy")) out.push("Logs were tampered with: assume more happened than you can see, and pull logs from your SIEM or other machines for the missing window.");
-  out.push("Isolate the affected hosts from the network, keep a memory image if possible, and escalate to incident response.");
+  out.push("Preserve the relevant logs and follow your incident response process if the evidence warrants escalation.");
   return out;
 }
 
@@ -140,9 +140,13 @@ export function analyzeEvents(events, opts = {}) {
     }
   }
   const described = events.map((e) => describe(e, { sids }));
-  const alerts = detect(events, described);
+  const alerts = detect(events, described, opts.authPolicy);
   alerts.forEach((a, i) => {
     a.n = i + 1;
+    a.evidence = a.events.map((index) => {
+      const e = events[index];
+      return { time: e.time, host: e.computer, channel: e.channel, eventId: e.id, recordId: e.recordId || null, file: e.filename || "" };
+    });
     a.tactic = tacticOf(a);
     a.techniques = a.mitre.map(describeTechnique);
   });
@@ -194,7 +198,7 @@ export function analyzeEvents(events, opts = {}) {
     },
     histogram: histogram(events, alerts),
     // full timeline (UI paginates); `notable` marks events that are evidence for an alert
-    timeline: events.map((e) => ({ idx: e.idx, time: e.time, id: e.id, host: e.computer, channel: e.channel, provider: e.provider, ...described[e.idx], notable: notable.has(e.idx) })),
+    timeline: events.map((e) => ({ idx: e.idx, time: e.time, id: e.id, host: e.computer, channel: e.channel, provider: e.provider, recordId: e.recordId || null, file: e.filename || "", ...described[e.idx], notable: notable.has(e.idx) })),
     events,
   };
 }
