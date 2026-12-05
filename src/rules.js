@@ -245,14 +245,32 @@ function correlate(events, described, add) {
     }
   }
 
-  // Backdoor admin: an account created and then put in a privileged group within an hour
+  // Correlate creation and privileged membership by SID on the same audit host.
+  const memberships = new Map();
+  for (const e of events) {
+    if (!isSecurity(e) || ![4728, 4732, 4756].includes(e.id) || !e.computer || !e.ts) continue;
+    if (f(e, "TargetSid") !== "S-1-5-32-544" && !PRIV_GROUPS.test(f(e, "TargetUserName"))) continue;
+    const member = f(e, "MemberSid").toLowerCase();
+    if (!member) continue;
+    const key = JSON.stringify([e.computer.toLowerCase(), member]);
+    if (!memberships.has(key)) memberships.set(key, []);
+    memberships.get(key).push(e);
+  }
   for (const c of events.filter((e) => isSecurity(e) && e.id === 4720)) {
-    const name = f(c, "TargetUserName").toLowerCase();
-    const sid = f(c, "TargetSid");
-    const g = events.find((e) => isSecurity(e) && [4728, 4732, 4756].includes(e.id) && PRIV_GROUPS.test(f(e, "TargetUserName")) && e.ts >= c.ts && e.ts - c.ts <= 60 * MIN && ((sid && f(e, "MemberSid") === sid) || (name && D(e).target.toLowerCase().includes(name))));
-    if (g) {
-      add({ rule: "backdoor_admin", title: `Backdoor admin account: ${f(c, "TargetUserName")}`, severity: "critical", mitre: ["T1136.001", "T1098"], events: [c.idx, g.idx], time: c.time, ts: c.ts, host: c.computer, user: D(c).actor, detail: `${f(c, "TargetUserName")} created and added to ${f(g, "TargetUserName")} ${Math.round((g.ts - c.ts) / 1000)}s later`, story: `created "${f(c, "TargetUserName")}" and made it an administrator: a backdoor account to come back later` });
-    }
+    const name = f(c, "TargetUserName");
+    const sid = f(c, "TargetSid").toLowerCase();
+    if (!c.computer || !c.ts || !sid) continue;
+    const key = JSON.stringify([c.computer.toLowerCase(), sid]);
+    const g = memberships.get(key)?.find((e) => e.ts >= c.ts && e.ts - c.ts <= 60 * MIN);
+    if (!g) continue;
+    const group = f(g, "TargetUserName") || f(g, "TargetSid");
+    add({
+      rule: "backdoor_admin", title: `New account added to a privileged group: ${name || sid}`,
+      severity: "critical", mitre: ["T1136.001", "T1098"], events: [c.idx, g.idx],
+      time: c.time, ts: c.ts, host: c.computer, user: D(c).actor,
+      detail: `Account creation and membership in ${group} share the same account SID on this host. Check the approved provisioning or change record before escalating.`,
+      story: `recorded creation of "${name || sid}" followed by membership in ${group}`,
+    });
   }
 }
 

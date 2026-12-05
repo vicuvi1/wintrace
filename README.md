@@ -6,7 +6,7 @@
 
 Analyze EVTX, XML, and JSON locally in a browser or with a dependency-free Node CLI. Turn Windows events into an investigation timeline, review the records behind each finding, and export evidence for a case handoff.
 
-[Try the browser demo](https://vicuvi1.github.io/wintrace/) · [Walk through a password spray](docs/password-spray-case-study.md) · [Run the tests](#tests)
+[Open the real EVTX demo](https://vicuvi1.github.io/wintrace/#sample=08&tab=detections) · [Two-minute case review](docs/evtx-case-review.md) · [Run the tests](#tests)
 
 ![CI](https://github.com/vicuvi1/wintrace/actions/workflows/ci.yml/badge.svg)
 ![CodeQL](https://github.com/vicuvi1/wintrace/actions/workflows/codeql.yml/badge.svg)
@@ -14,21 +14,25 @@ Analyze EVTX, XML, and JSON locally in a browser or with a dependency-free Node 
 ![Privacy](https://img.shields.io/badge/logs-never%20leave%20your%20browser-34d399)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-![WinTrace investigation timeline for the password-spray scenario](docs/auth-investigation.png)
+![WinTrace traces an Administrators group change to its source Windows records](docs/evtx-correlation.png)
 
 </div>
 
-## Interview walkthrough
+## Two-minute interview walkthrough
 
-Start with the [password spray case study](docs/password-spray-case-study.md). It follows 24 failures across 12 accounts to a later network logon, shows the two Windows Security record IDs behind the link, and explains what to verify before escalating. The case uses a labeled synthetic fixture and includes screenshots, commands, and regression results.
+**Question.** Did a newly created account join local Administrators? Open the real Windows EVTX and follow Security records **51** and **58**. The account SIDs match on the same host. Then open the synthetic benign unlock control and compare the two outcomes. The case review shows exactly what to click, what the records establish, and what to verify before escalating.
+
+[Read the case review](docs/evtx-case-review.md) · [Open raw record 58](https://vicuvi1.github.io/wintrace/#sample=08&record=58) · [See the exported handoff](docs/evtx-case-report.md)
+
+For a second scenario, follow a [synthetic password spray](docs/password-spray-case-study.md) from 24 failures to a later network logon.
 
 ## Why it's interesting
 
 - **I wrote the EVTX parser myself.** `.evtx` is a binary format: 64 KB chunks of "Binary XML" with shared templates, inline name tables and typed substitution values (SIDs, GUIDs, FILETIMEs, hex, nested XML). WinTrace decodes it in plain JavaScript and is checked for record counts and first-record parity against the [python-evtx](https://github.com/williballenthin/python-evtx) reference files: 1,601 / 2,261 records, 0 errors, identical first record.
 - **It tells a story, not just a list of alerts.** Detections are ordered and phrased as *"The attacker guessed passwords… got in… created a backdoor admin… deleted shadow copies… cleared the Security log."*
-- **Correlation, not just matching.** A failed-logon burst followed by a matching 4624 on the same host, source IP, account and logon type, password spraying across accounts, Kerberoasting bursts, "account created *then* made admin", discovery bursts.
+- **Correlation, not just matching.** A failed-logon burst followed by a matching 4624 on the same host, source IP, account and logon type. Account creation and privileged group changes correlate by account SID on the same audit host.
 - **It decodes what attackers hide.** Base64 `-EncodedCommand` PowerShell is decoded and re-checked: an encoded download cradle escalates to critical.
-- **Private and dependency-free.** Everything runs in the browser tab; the same engine powers a CLI. 21 tests, CI on Node 20/22/24, CodeQL.
+- **Private and dependency-free.** Everything runs in the browser tab; the same engine powers a CLI. 22 tests, CI on Node 20/22/24, CodeQL.
 
 ## What it detects
 
@@ -146,7 +150,7 @@ Event logs are attacker-controlled (an attacker can write anything into a comman
 node --test
 ```
 
-21 tests cover authentication correlation and negative controls, EVTX header and chunk values, record counts and the first record compared with python-evtx, SID/hex decoding, a malformed real-world file, every attack sample, the clean control, real-log detections, JSON input flavours, IP classification and all exports.
+22 tests cover authentication correlation and negative controls, EVTX header and chunk values, record counts and the first record compared with python-evtx, SID/hex decoding, a malformed real-world file, every attack sample, the clean control, real-log detections, JSON input flavours, IP classification and all exports.
 
 ## Roadmap
 

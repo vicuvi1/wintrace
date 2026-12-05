@@ -25,6 +25,9 @@ export function toMarkdown(r) {
         L.push(`Evidence anchors (${evidence.length} linked events)`, "");
         for (const e of anchors) {
           L.push(`- ${md(e.time)} · ${md(e.host)} · ${md(e.channel)} event ${e.eventId}${e.recordId ? ` · record #${e.recordId}` : ""}${e.file ? ` · ${md(e.file)}` : ""}`);
+          if (e.fields) {
+            for (const [key, value] of Object.entries(e.fields)) L.push(`  - ${md(key)} · ${value == null ? "Not recorded" : md(value)}`);
+          }
         }
         L.push("");
       }
