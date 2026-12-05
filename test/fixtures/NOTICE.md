@@ -1,6 +1,6 @@
 # Test fixtures
 
-These real `.evtx` files are used only to test the EVTX parser against known-good values.
+These real `.evtx` files are used to test the EVTX parser against known-good values and to reproduce the documented account review.
 They come from the [python-evtx](https://github.com/williballenthin/python-evtx) test suite
 (Apache License 2.0, © Willi Ballenthin and contributors):
 

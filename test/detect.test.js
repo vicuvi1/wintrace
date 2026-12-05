@@ -68,6 +68,28 @@ test("real security.evtx: account created and made admin is flagged", () => {
   const r = analyzeLogs(new Uint8Array(readFileSync(new URL("./fixtures/security.evtx", import.meta.url))));
   assert.ok(rules(r).has("backdoor_admin"));
   assert.ok(r.alerts.some((a) => a.title === "fsir added to Administrators"), "SIDs resolved to account names");
+  const [creation, membership] = r.alerts.find((a) => a.rule === "backdoor_admin").evidence;
+  assert.deepEqual([creation.recordId, membership.recordId], [51, 58]);
+  assert.equal(creation.fields.TargetSid, membership.fields.MemberSid);
+  assert.equal(r.events.find((e) => e.recordId === 54).data.TargetSid, "S-1-5-32-545");
+  assert.ok(!r.alerts.some((a) => a.evidence.some((e) => e.recordId === 54)));
+  assert.match(toMarkdown(r), /MemberSid · S-1-5-21-/);
+});
+
+test("account creation does not correlate to a different host or a similar account name", () => {
+  const row = (EventID, seconds, Computer, fields) => ({
+    EventID, TimeCreated: `2026-01-01T08:00:${seconds}Z`, Computer, Channel: "Security", ...fields,
+  });
+  const sid = "S-1-5-21-100-200-300-500";
+  const group = { TargetUserName: "Administrators", TargetSid: "S-1-5-32-544", MemberSid: sid };
+  const result = analyzeLogs(JSON.stringify([
+    row(4720, "01", "WS01", { TargetUserName: "sam", TargetSid: sid }),
+    row(4732, "02", "WS02", group),
+    row(4732, "03", "WS01", { ...group, MemberSid: "S-1-5-21-100-200-300-501", MemberName: "WS01\\samuel" }),
+    row(4732, "04", "ws01", group),
+  ]));
+  assert.equal(result.alerts.filter((a) => a.rule === "backdoor_admin").length, 1);
+  assert.equal(result.alerts.find((a) => a.rule === "backdoor_admin").evidence[1].time, "2026-01-01T08:00:04.000Z");
 });
 
 test("JSON inputs: Winlogbeat/ECS and flat objects", () => {

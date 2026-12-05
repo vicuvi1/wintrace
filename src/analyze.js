@@ -108,7 +108,7 @@ function recommendations(alerts, verdict) {
   if (verdict.key === "clean") return ["Verify that the imported hosts, channels and time range cover the activity you are investigating."];
   if (has("lsass_access", "mimikatz", "lsass_minidump", "procdump_lsass", "dcsync", "ntds", "sam_hive")) out.push("Treat every password used on the affected machines as stolen: reset them, starting with admin and service accounts. After DCSync or an NTDS copy, reset the krbtgt password twice.");
   if (has("bruteforce_success", "brute_force", "password_spray", "rdp_external")) out.push("Corroborate the account, source address and logon session with identity, gateway or endpoint telemetry. Check for a shared VPN or NAT address before blocking it.");
-  if (has("backdoor_admin", "user_created", "priv_group_add", "net_admin_add")) out.push("Disable the newly created or newly privileged accounts and review the membership of admin groups.");
+  if (has("backdoor_admin", "user_created", "priv_group_add", "net_admin_add")) out.push("Check the approved provisioning or change record and confirm the account owner. If the change is unauthorized, follow your containment process and review other privileged group changes.");
   if (has("kerberoast", "asrep_roast")) out.push("Give service accounts long random passwords (or gMSA), enforce AES-only Kerberos and enable pre-authentication on every account.");
   if (has("service_installed", "psexec_service", "task_created", "run_key", "startup_folder", "schtasks_create")) out.push("Remove the persistence: the listed services, scheduled tasks and Run keys.");
   if (has("shadow_delete")) out.push("Ransomware precursor: isolate the hosts now and confirm that offline backups are intact.");
@@ -128,6 +128,19 @@ export function analyzeLogs(input, opts = {}) {
   return analyzeEvents(events, { ...opts, format, meta, started });
 }
 
+const EVIDENCE_FIELDS = {
+  backdoor_admin: {
+    4720: ["TargetUserName", "TargetSid", "SubjectUserSid"],
+    4728: ["MemberSid", "TargetUserName", "TargetSid", "SubjectUserSid"],
+    4732: ["MemberSid", "TargetUserName", "TargetSid", "SubjectUserSid"],
+    4756: ["MemberSid", "TargetUserName", "TargetSid", "SubjectUserSid"],
+  },
+  bruteforce_success: {
+    4625: ["TargetUserName", "TargetDomainName", "IpAddress", "LogonType", "Status", "SubStatus"],
+    4624: ["TargetUserName", "TargetDomainName", "IpAddress", "LogonType", "TargetLogonId"],
+  },
+};
+
 export function analyzeEvents(events, opts = {}) {
   const started = opts.started || Date.now();
   // learn SID → account name from the log itself (4720/4624/4688 carry both)
@@ -145,7 +158,12 @@ export function analyzeEvents(events, opts = {}) {
     a.n = i + 1;
     a.evidence = a.events.map((index) => {
       const e = events[index];
-      return { time: e.time, host: e.computer, channel: e.channel, eventId: e.id, recordId: e.recordId || null, file: e.filename || "" };
+      const selected = EVIDENCE_FIELDS[a.rule]?.[e.id];
+      const fields = selected && Object.fromEntries(selected.map((key) => {
+        const value = e.data[key];
+        return [key, value && value !== "-" ? value : null];
+      }));
+      return { time: e.time, host: e.computer, channel: e.channel, eventId: e.id, recordId: e.recordId || null, file: e.filename || "", ...(fields && { fields }) };
     });
     a.tactic = tacticOf(a);
     a.techniques = a.mitre.map(describeTechnique);

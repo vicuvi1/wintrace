@@ -15,6 +15,7 @@ const SAMPLES = [
   { file: "06-password-spraying-internet.xml", title: "Password spraying", desc: "One IP tries two passwords against twelve accounts, and one of them works.", tags: ["T1110.003", "T1078"], sev: "critical" },
   { file: "07-normal-workday-clean.xml", title: "A normal workday", desc: "Logons, Office, Chrome and Teams. A control sample: WinTrace should stay quiet.", tags: ["control"], sev: "clean" },
 ];
+const PUBLIC_CAPTURE = { id: "08", file: "security.evtx", path: "test/fixtures/security.evtx" };
 const SEV = ["critical", "high", "medium", "low"];
 const $ = (s, r = document) => r.querySelector(s);
 const state = { r: null, names: [], tab: "story", tl: { notable: true, q: "", cat: "", page: 0 } };
@@ -93,12 +94,12 @@ async function fromFiles(list) {
   analyze(await Promise.all(files.map(async (f) => ({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) }))));
 }
 
-async function loadSample(file) {
+async function loadSample(file, path = `samples/${file}`, id = file.slice(0, 2)) {
   try {
-    const res = await fetch(`samples/${file}`);
+    const res = await fetch(path);
     if (!res.ok) throw new Error(res.status);
     await analyze([{ name: file, data: new Uint8Array(await res.arrayBuffer()) }]);
-    if (!location.hash.startsWith(`#sample=${file.slice(0, 2)}`)) history.replaceState(null, "", `#sample=${file.slice(0, 2)}`);
+    if (!location.hash.startsWith(`#sample=${id}`)) history.replaceState(null, "", `#sample=${id}`);
   } catch {
     toast("Couldn't load the sample (serve the folder over HTTP, not file://)");
   }
@@ -226,11 +227,23 @@ function story(p, r) {
   p.append(h("div", { class: "grid2" }, main, side));
 }
 
+function showRecord(index) {
+  state.tab = "timeline";
+  state.tl = { notable: false, q: "", cat: "", page: Math.floor(index / 100), record: index };
+  render();
+  const record = $(`#event-${index} summary`);
+  record?.focus({ preventScroll: true });
+  record?.scrollIntoView({ block: "start", behavior: "instant" });
+}
+
 function evidenceTable(r, idxs) {
   const displayed = idxs.length > 4 ? [...idxs.slice(0, 3), idxs.at(-1)] : idxs;
   const rows = displayed.map((i) => r.timeline[i]);
   return h("table", { class: "evlist" }, h("tbody", null, rows.map((t) => h("tr", null, h("td", { text: fmtTime(t.time) }), h("td", null, h("span", { class: "eid", text: t.id })), h("td", null, h("div", { text: t.title }),
-      h("div", { class: "muted", text: [t.host, t.channel, t.recordId && `record #${t.recordId}`, t.file].filter(Boolean).join(" · ") }), t.detail ? h("div", { class: "muted mono", text: t.detail.slice(0, 220) }) : null)))),
+      h("div", { class: "muted" },
+        h("button", { class: "btn sm evidence-record", type: "button", onclick: () => showRecord(t.idx),
+          text: t.recordId ? `Open record #${t.recordId}` : "Open event" }),
+        " ", [t.host, t.channel, t.file].filter(Boolean).join(" · ")), t.detail ? h("div", { class: "muted mono", text: t.detail.slice(0, 220) }) : null)))),
     idxs.length > 4 ? h("tfoot", null, h("tr", null, h("td", { colspan: 3, class: "muted", text: `Showing first three and last record · ${idxs.length} linked events · full evidence in alert JSON` }))) : null);
 }
 
@@ -245,6 +258,11 @@ function detections(p, r) {
       a.detail ? h("pre", { class: "pre", text: a.detail }) : null,
       a.decoded ? [h("p", { class: "decoded-label", text: "DECODED BY WINTRACE" }), h("pre", { class: "pre decoded", text: a.decoded })] : null,
       a.techniques.length ? h("div", { class: "chips" }, a.techniques.map((t) => ext(t.url, `${t.id} · ${t.name}`, "att"))) : null,
+      a.evidence.some((e) => e.fields) ? h("details", { class: "evidence-fields" },
+        h("summary", { text: "Show fields used in this finding" }),
+        a.evidence.filter((e) => e.fields).map((e) => h("div", null,
+          h("p", { text: `Event ${e.eventId}${e.recordId ? ` · record #${e.recordId}` : ""}` }),
+          fieldTable(Object.entries(e.fields))))) : null,
       evidenceTable(r, a.events),
     ),
   )));
@@ -254,20 +272,20 @@ function detections(p, r) {
 function timeline(p, r) {
   const st = state.tl;
   const cats = [...new Set(r.timeline.map((t) => t.category))].sort();
-  const search = h("input", { class: "search", type: "search", placeholder: "Search events: user, IP, process, command, event ID…", value: st.q });
+  const search = h("input", { class: "search", type: "search", placeholder: "Search events: account, IP, event ID, record ID…", value: st.q });
   const list = h("div");
   const pager = h("div", { class: "pager" });
   const draw = () => {
     const q = st.q.toLowerCase();
-    const rows = r.timeline.filter((t) => (!st.notable || t.notable) && (!st.cat || t.category === st.cat) && (!q || `${t.id} ${t.title} ${t.detail} ${t.actor} ${t.ip} ${t.host} ${t.cmd}`.toLowerCase().includes(q)));
+    const rows = r.timeline.filter((t) => (!st.notable || t.notable) && (!st.cat || t.category === st.cat) && (!q || `${t.id} ${t.recordId ?? ""} ${t.file} ${t.title} ${t.detail} ${t.actor} ${t.ip} ${t.host} ${t.cmd}`.toLowerCase().includes(q)));
     const per = 100;
     const pages = Math.max(1, Math.ceil(rows.length / per));
     st.page = Math.min(st.page, pages - 1);
     list.replaceChildren(...(rows.length ? rows.slice(st.page * per, st.page * per + per).map((t) => eventRow(r, t)) : [h("div", { class: "empty", text: "No events match." })]));
     pager.replaceChildren(
-      h("button", { class: "btn sm", type: "button", disabled: st.page === 0 || null, onclick: () => { st.page--; draw(); } }, "← Newer"),
+      h("button", { class: "btn sm", type: "button", disabled: st.page === 0 || null, onclick: () => { st.page--; draw(); } }, "← Earlier"),
       h("span", { text: `${rows.length.toLocaleString()} events · page ${st.page + 1} of ${pages}` }),
-      h("button", { class: "btn sm", type: "button", disabled: st.page >= pages - 1 || null, onclick: () => { st.page++; draw(); } }, "Older →"),
+      h("button", { class: "btn sm", type: "button", disabled: st.page >= pages - 1 || null, onclick: () => { st.page++; draw(); } }, "Later →"),
     );
   };
   search.addEventListener("input", () => { st.q = search.value; st.page = 0; draw(); });
@@ -281,17 +299,24 @@ function timeline(p, r) {
   p.append(h("div", { class: "card" }, h("div", { class: "tl-tools" }, search, sel, h("label", { class: "toggle" }, notable, "Only evidence for detections")), list, pager));
 }
 
+function fieldTable(rows) {
+  return h("table", { class: "kv" }, h("tbody", null, rows.map(([key, value]) =>
+    h("tr", null, h("th", { text: key }), h("td", { text: value == null ? "Not recorded" : String(value) })))));
+}
+
 function eventRow(r, t) {
   const ev = r.events[t.idx];
-  const det = h("details", { class: `ev${t.notable ? " notable" : ""}` },
-    h("summary", null, h("time", { text: fmtTime(t.time) }), h("span", null, h("span", { class: "eid", text: t.id })), h("span", null, h("span", { class: "ttl", text: t.title }), t.detail ? h("span", { class: "dtl", text: t.detail }) : null)),
+  const det = h("details", { id: `event-${t.idx}`, open: state.tl.record === t.idx, class: `ev${t.notable ? " notable" : ""}` },
+    h("summary", null, h("time", { text: fmtTime(t.time) }), h("span", null, h("span", { class: "eid", text: t.id })), h("span", null, h("span", { class: "ttl", text: t.title }), t.recordId ? h("span", { class: "dtl", text: `Record #${t.recordId}` }) : null, t.detail ? h("span", { class: "dtl", text: t.detail }) : null)),
   );
-  det.addEventListener("toggle", () => {
+  const fill = () => {
     if (!det.open || det.dataset.filled) return;
     det.dataset.filled = "1";
-    const rows = [["Host", ev.computer], ["Channel", ev.channel], ["Provider", ev.provider], ["Record", ev.recordId], ...Object.entries(ev.data)];
-    det.append(h("table", { class: "kv" }, h("tbody", null, rows.filter(([, v]) => v !== "" && v != null).map(([k, v]) => h("tr", null, h("th", { text: k }), h("td", { text: String(v) }))))));
-  });
+    const rows = [["Source file", ev.filename || null], ["Time (UTC)", ev.time || null], ["Host", ev.computer], ["Channel", ev.channel], ["Provider", ev.provider], ["Record", ev.recordId || null], ...Object.entries(ev.data)];
+    det.append(fieldTable(rows));
+  };
+  det.addEventListener("toggle", fill);
+  fill();
   return det;
 }
 
@@ -357,8 +382,16 @@ function init() {
   const fromHash = async () => {
     const m = /#sample=(\d{2})/.exec(location.hash);
     const tab = /[#&]tab=(\w+)/.exec(location.hash)?.[1];
-    const s = m && SAMPLES.find((x) => x.file.startsWith(m[1]));
-    if (s && state.names[0] !== s.file) await loadSample(s.file);
+    const s = m && (m[1] === PUBLIC_CAPTURE.id ? PUBLIC_CAPTURE : SAMPLES.find((x) => x.file.startsWith(m[1])));
+    if (s && state.names[0] !== s.file) await loadSample(s.file, s.path, s.id);
+    const record = /[#&]record=(\d+)/.exec(location.hash)?.[1];
+    if (s && record && state.names[0] === s.file) {
+      const matches = state.r.timeline.filter((event) => event.recordId === Number(record));
+      if (matches.length === 1) {
+        showRecord(matches[0].idx);
+        return;
+      }
+    }
     if (s && tab && ["story", "detections", "timeline", "entities", "mitre", "ids"].includes(tab)) { state.tab = tab; render(); }
   };
   addEventListener("hashchange", fromHash);

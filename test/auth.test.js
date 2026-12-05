@@ -31,6 +31,7 @@ test("matches only a later successful logon for the same host, account, realm, s
     [4625, 10, "security.json"], [4624, 26, "security.json"],
   ]);
   assert.match(toMarkdown(result), /event 4624 · record #26 · security.json/);
+  assert.match(toMarkdown(result), /LogonType · 3/);
   assert.match(toTimelineCsv(result), /,yes,26,security.json/);
   assert.equal(JSON.parse(toAlertsJson(result)).find((a) => a.rule === "bruteforce_success").evidence[1].recordId, 26);
 });
