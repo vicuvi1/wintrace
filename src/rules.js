@@ -4,6 +4,8 @@
 // Every alert carries the ids of the events that triggered it, so the UI can show the evidence.
 import { field as f, isDefender, isEventlogSvc, isPowerShell, isPublicIp, isSecurity, isSysmon, exeName, user } from "./describe.js";
 
+import { correlateAuth } from "./auth.js";
+
 const PRIV_GROUPS = /^(administrators|domain admins|enterprise admins|schema admins|account operators|backup operators|server operators|remote desktop users|dnsadmins|group policy creator owners|administratoren|administrateurs)$/i;
 const SYSTEM_ACCOUNTS = /^(system|local service|network service|anonymous logon|-|)$|\$$/i;
 const LSASS_OK_SOURCES = /\\(msmpeng|svchost|wininit|csrss|lsm|services|wmiprvse|taskmgr|vmtoolsd|mrt|sense\w*|csfalcon\w*|cb\w*|sysmon64?)\.exe$/i;
@@ -81,7 +83,7 @@ function commandText(e, D) {
 
 const SEV_RANK = { info: 0, low: 1, medium: 2, high: 3, critical: 4 };
 
-export function detect(events, described) {
+export function detect(events, described, authPolicy) {
   const alerts = [];
   const add = (a) => alerts.push({ count: 1, ...a, host: a.host ?? "", user: a.user ?? "", ip: a.ip ?? "" });
   const D = (e) => described[e.idx];
@@ -188,6 +190,7 @@ export function detect(events, described) {
     }
   }
 
+  correlateAuth(events, described, add, authPolicy);
   correlate(events, described, add);
   return mergeAlerts(alerts);
 }
@@ -196,51 +199,6 @@ export function detect(events, described) {
 function correlate(events, described, add) {
   const D = (e) => described[e.idx];
   const MIN = 60_000;
-
-  // Brute force & spraying on 4625 (and 4771 Kerberos pre-auth failures)
-  const fails = events.filter((e) => isSecurity(e) && (e.id === 4625 || e.id === 4771));
-  const byKey = new Map();
-  for (const e of fails) {
-    const src = D(e).ip || f(e, "WorkstationName") || "unknown source";
-    const k = `${e.computer}|${src}`;
-    if (!byKey.has(k)) byKey.set(k, []);
-    byKey.get(k).push(e);
-  }
-  const attackers = [];
-  for (const [k, list] of byKey) {
-    const [host, src] = k.split("|");
-    // sliding 10-minute window for guessing, 30 minutes for spraying
-    for (let i = 0, j = 0; j < list.length; j++) {
-      while (list[j].ts - list[i].ts > 10 * MIN) i++;
-      const win = list.slice(i, j + 1);
-      if (win.length >= 10) {
-        const users = new Set(win.map((e) => D(e).actor.toLowerCase()));
-        const spray = users.size >= 5;
-        const all = list.filter((e) => e.ts >= win[0].ts - 30 * MIN && e.ts <= win[win.length - 1].ts + 30 * MIN);
-        const allUsers = [...new Set(all.map((e) => D(e).actor))];
-        add({
-          rule: spray ? "password_spray" : "brute_force",
-          title: spray ? `Password spraying: ${allUsers.length} accounts from ${src}` : `Brute force: ${all.length} failed logons for ${allUsers[0]} from ${src}`,
-          severity: "high",
-          mitre: [spray ? "T1110.003" : "T1110.001"],
-          events: all.map((e) => e.idx),
-          time: all[0].time, ts: all[0].ts, host, ip: src, user: allUsers.slice(0, 5).join(", "),
-          detail: `${all.length} failed logons in ${Math.max(1, Math.round((all[all.length - 1].ts - all[0].ts) / MIN))} min against ${allUsers.slice(0, 8).join(", ")}${allUsers.length > 8 ? "…" : ""}`,
-          story: spray ? `tried common passwords against ${allUsers.length} accounts from ${src} (password spraying, ${all.length} attempts)` : `guessed passwords for ${allUsers[0]} from ${src}: ${all.length} failed logons`,
-          key: `bf|${host}|${src}`,
-        });
-        attackers.push({ host, src, users: new Set(allUsers.map((u) => u.toLowerCase())), last: all[all.length - 1].ts, first: all[0].ts });
-        break;
-      }
-    }
-  }
-  // ...followed by a successful logon from the same source = the attacker got in
-  for (const a of attackers) {
-    const ok = events.find((e) => isSecurity(e) && e.id === 4624 && e.ts >= a.first && e.ts - a.last <= 60 * MIN && (D(e).ip === a.src || f(e, "WorkstationName") === a.src) && !SYSTEM_ACCOUNTS.test(f(e, "TargetUserName")));
-    if (ok) {
-      add({ rule: "bruteforce_success", title: `Brute force succeeded: ${D(ok).actor} logged in from ${a.src}`, severity: "critical", mitre: ["T1110.001", "T1078"], events: [ok.idx], time: ok.time, ts: ok.ts, host: ok.computer, ip: a.src, user: D(ok).actor, detail: D(ok).title + " · " + D(ok).detail, story: `got in: logged on successfully as ${D(ok).actor} from the same address ${a.src}` });
-    }
-  }
 
   // Kerberoasting: RC4 service tickets for user (non-machine) SPNs
   const rc4 = events.filter((e) => isSecurity(e) && e.id === 4769 && /^0x(17|18)$/i.test(f(e, "TicketEncryptionType")) && !/\$$/.test(f(e, "ServiceName")) && !/^krbtgt$/i.test(f(e, "ServiceName")) && /^0x0$/i.test(f(e, "Status") || "0x0"));
