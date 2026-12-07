@@ -24,6 +24,8 @@ Analyze EVTX, XML, and JSON locally in a browser or with a dependency-free Node 
 
 [Read the case review](docs/evtx-case-review.md) · [Open raw record 58](https://vicuvi1.github.io/wintrace/#sample=08&record=58) · [See the exported handoff](docs/evtx-case-report.md)
 
+[Read the completed Tier 1 SOC analyst handoff](docs/tier1-soc-handoff.md) — lab evidence, confirmed facts, authorization checks and Tier 2 escalation criteria.
+
 For a second scenario, follow a [synthetic password spray](docs/password-spray-case-study.md) from 24 failures to a later network logon.
 
 ## Why it's interesting
